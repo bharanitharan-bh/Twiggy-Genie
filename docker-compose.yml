@@ -1,0 +1,72 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: twiggy_postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-twiggy}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-twiggy_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-twiggy_genie}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-twiggy} -d ${POSTGRES_DB:-twiggy_genie}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: twiggy_backend
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg2://twiggy:twiggy_secret@postgres:5432/twiggy_genie}
+      DATA_DIR: /app/data
+      ORDER_STEP_SECONDS: ${ORDER_STEP_SECONDS:-10}
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./data:/app/data:ro
+      - ./evals:/app/evals
+
+  mcp:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: twiggy_mcp
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg2://twiggy:twiggy_secret@postgres:5432/twiggy_genie}
+      DATA_DIR: /app/data
+    command: ["sh", "-c", "cd /app/backend && python -m app.mcp_server --transport streamable-http --host 0.0.0.0 --port 8001"]
+    ports:
+      - "8001:8001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./data:/app/data:ro
+      - ./evals:/app/evals
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: twiggy_frontend
+    environment:
+      VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8000}
+    ports:
+      - "5173:5173"
+    depends_on:
+      - backend
+
+volumes:
+  pgdata:

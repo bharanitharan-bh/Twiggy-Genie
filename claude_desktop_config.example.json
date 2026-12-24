@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "twiggy-genie": {
+      "command": "python",
+      "args": [
+        "-m",
+        "app.mcp_server",
+        "--transport",
+        "stdio"
+      ],
+      "cwd": "D:/bharanitharan/twiggy_genie_v1/backend",
+      "env": {
+        "PYTHONPATH": "D:/bharanitharan/twiggy_genie_v1/backend",
+        "DATABASE_URL": "postgresql+psycopg2://twiggy:twiggy_secret@localhost:5432/twiggy_genie",
+        "TWIGGY_AUTH_TOKEN": "<paste-your-jwt-from-login>"
+      }
+    }
+  }
+}
