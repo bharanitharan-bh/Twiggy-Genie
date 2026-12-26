@@ -277,6 +277,10 @@ def _effective_budget(user: User, budget_limit: Optional[int]) -> Optional[int]:
     return user.default_budget
 
 
+def _is_restaurant_open_now(rest: Optional[Restaurant]) -> bool:
+    return bool(rest) and bool(rest.is_open) and is_within_open_hours(rest.open_hours)
+
+
 def add_to_cart(
     db: Session,
     user: User,
@@ -294,6 +298,11 @@ def add_to_cart(
     if not rest or not rest.is_open:
         raise CommerceError(
             f"Restaurant '{rest.name if rest else dish.restaurant_id}' is currently closed and cannot take orders.",
+            status_code=400,
+        )
+    if not is_within_open_hours(rest.open_hours):
+        raise CommerceError(
+            f"Restaurant '{rest.name}' is outside open hours ({rest.open_hours} IST) and cannot take orders right now.",
             status_code=400,
         )
     err = validate_dish_for_user(user, dish, extra_allergens)
@@ -572,4 +581,22 @@ def track_order(db: Session, user: User, order_id: str) -> Dict[str, Any]:
     order = db.query(Order).filter(Order.id == order_id, Order.user_id == user.id).first()
     if not order:
         raise CommerceError(f"Order '{order_id}' not found.", status_code=404)
+    return _format_order(order)
+
+
+def cancel_order(db: Session, user: User, order_id: str) -> Dict[str, Any]:
+    order = db.query(Order).filter(Order.id == order_id, Order.user_id == user.id).first()
+    if not order:
+        raise CommerceError(f"Order '{order_id}' not found.", status_code=404)
+    if order.status == "CANCELLED":
+        raise CommerceError("Order is already cancelled.", status_code=400)
+    if order.status in {"OUT_FOR_DELIVERY", "DELIVERED"}:
+        raise CommerceError(
+            f"Order cannot be cancelled once it is {order.status}.",
+            status_code=400,
+        )
+    order.status = "CANCELLED"
+    order.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(order)
     return _format_order(order)

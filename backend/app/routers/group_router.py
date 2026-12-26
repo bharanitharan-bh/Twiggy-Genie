@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import get_current_user
 from app.db import get_db
-from app.guardrails import validate_dish_for_user
+from app.guardrails import HIGH_VALUE_THRESHOLD, validate_dish_for_user
 from app.models import Dish, GroupOrder, GroupOrderItem, Order, Restaurant, User
 from app.order_simulator import simulate_order_lifecycle
 
@@ -139,10 +139,15 @@ def add_group_item(
     return _format_group(db, grp)
 
 
+class GroupCheckoutIn(BaseModel):
+    confirm_high_value: bool = False
+
+
 @router.post("/{share_code}/checkout")
 async def checkout_group(
     share_code: str,
     background_tasks: BackgroundTasks,
+    payload: GroupCheckoutIn = GroupCheckoutIn(),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -157,6 +162,11 @@ async def checkout_group(
     fmt = _format_group(db, grp)
     if not fmt["items"]:
         raise HTTPException(status_code=400, detail="Group order has no items")
+    if fmt["total"] > HIGH_VALUE_THRESHOLD and not payload.confirm_high_value:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Group order total ₹{fmt['total']} exceeds ₹{HIGH_VALUE_THRESHOLD}. Set confirm_high_value=true to confirm.",
+        )
 
     order = Order(
         user_id=current_user.id,

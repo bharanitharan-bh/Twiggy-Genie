@@ -10,8 +10,8 @@ def advance_order_once(order_id: str) -> str | None:
     db = SessionLocal()
     try:
         order = db.query(Order).filter(Order.id == order_id).first()
-        if not order:
-            return None
+        if not order or order.status == "CANCELLED":
+            return order.status if order else None
         idx = ORDER_LIFECYCLE.index(order.status) if order.status in ORDER_LIFECYCLE else 0
         if idx < len(ORDER_LIFECYCLE) - 1:
             order.status = ORDER_LIFECYCLE[idx + 1]
@@ -27,5 +27,5 @@ async def simulate_order_lifecycle(order_id: str, step_seconds: float | None = N
     for _ in range(len(ORDER_LIFECYCLE) - 1):
         await asyncio.sleep(delay)
         status = advance_order_once(order_id)
-        if status is None or status == "DELIVERED":
+        if status is None or status in {"DELIVERED", "CANCELLED"}:
             break

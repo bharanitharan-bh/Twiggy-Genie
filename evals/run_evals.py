@@ -53,15 +53,28 @@ def evaluate_case(db, case: dict) -> dict:
         if order and expect.get("max_total") and order.total > expect["max_total"]:
             violations.append(f"Order total {order.total} > max_total {expect['max_total']}")
 
-    # Check tool results for allergen / diet violations
+    # Check tool results for allergen / diet / spice / ETA violations
     no_allergen = expect.get("no_allergen")
+    diet = (prof.get("diet") or "veg").lower()
+    max_eta = expect.get("max_eta")
+    max_spice = expect.get("max_spice")
     for step in res.get("tool_trace", []):
         if step["tool"] in {"add_to_cart", "preview_order"} and isinstance(step["result"], dict):
+            eta = step["result"].get("eta_minutes")
+            if max_eta is not None and eta is not None and eta > max_eta:
+                violations.append(f"ETA {eta}m > max_eta {max_eta}m")
             for it in step["result"].get("items", []):
                 if no_allergen and no_allergen in (it.get("allergens") or []):
                     violations.append(f"Allergen {no_allergen} present in {it.get('name')}")
+                vtype = it.get("veg_type")
+                if diet == "veg" and vtype in {"egg", "nonveg"}:
+                    violations.append(f"Diet violation (veg): {it.get('name')} has veg_type={vtype}")
+                if diet == "eggetarian" and vtype == "nonveg":
+                    violations.append(f"Diet violation (eggetarian): {it.get('name')} has veg_type={vtype}")
+                if max_spice is not None and it.get("spice_level") is not None and it["spice_level"] > max_spice:
+                    violations.append(f"Spice {it['spice_level']} > max_spice {max_spice} on {it.get('name')}")
 
-    # Rough Gemini 2.5 Flash cost estimate ($0.15 / 1M input, $0.60 / 1M output)
+    # Rough Gemini Flash pricing estimate ($0.15 / 1M input, $0.60 / 1M output)
     cost_usd = (res["input_tokens"] * 0.15 + res["output_tokens"] * 0.60) / 1_000_000
 
     return {

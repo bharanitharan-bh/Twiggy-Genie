@@ -8,6 +8,7 @@ from app.agent import (
     extract_chat_allergens,
     extract_chat_budget,
     get_or_create_session,
+    is_confirmation_message,
 )
 from app.models import Dish, Restaurant, User
 from tests.conftest import signup_user
@@ -44,12 +45,19 @@ def test_confirmation_gate_blocks_place_order_until_user_confirms(client, db_ses
     )
     assert "error" in blocked and "BLOCKED" in blocked["error"]
 
-    # Non-confirming next message still blocked
-    _update_session_from_user_message(db_session, session, "what is the ETA?")
+    # Non-confirming or modifying next message still blocked
+    assert is_confirmation_message("yes, actually swap the paneer for something milder") is False
+    _update_session_from_user_message(db_session, session, "yes, actually swap the paneer for something milder")
     blocked2, _, _ = _call_mcp_tool(
         "place_order", {"confirmation_id": prev_out["confirmation_id"]}, tok, session, db_session, user, False
     )
     assert "error" in blocked2 and "BLOCKED" in blocked2["error"]
+
+    _update_session_from_user_message(db_session, session, "what is the ETA?")
+    blocked3, _, _ = _call_mcp_tool(
+        "place_order", {"confirmation_id": prev_out["confirmation_id"]}, tok, session, db_session, user, False
+    )
+    assert "error" in blocked3 and "BLOCKED" in blocked3["error"]
 
     # Confirming message unlocks place_order
     _update_session_from_user_message(db_session, session, "yes, place it")

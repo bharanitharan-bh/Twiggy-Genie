@@ -20,7 +20,7 @@ class UserSignup(BaseModel):
     address_line: str = "City Centre"
     lat: Optional[float] = None
     lng: Optional[float] = None
-    diet: Literal["veg", "nonveg", "jain"] = "veg"
+    diet: Literal["veg", "nonveg", "jain", "eggetarian"] = "veg"
     allergens: List[str] = Field(default_factory=list)
     default_budget: Optional[int] = Field(default=None, ge=1)
 
@@ -36,7 +36,7 @@ class ProfileUpdate(BaseModel):
     address_line: Optional[str] = None
     lat: Optional[float] = None
     lng: Optional[float] = None
-    diet: Optional[Literal["veg", "nonveg", "jain"]] = None
+    diet: Optional[Literal["veg", "nonveg", "jain", "eggetarian"]] = None
     allergens: Optional[List[str]] = None
     default_budget: Optional[int] = Field(default=None, ge=1)
 
@@ -59,6 +59,17 @@ class TokenOut(BaseModel):
     access_token: str
     token_type: str = "bearer"
     user: UserProfileOut
+
+
+class EvalTokenIn(BaseModel):
+    diet: Literal["veg", "jain", "eggetarian", "nonveg"] = "veg"
+    allergens: List[str] = Field(default_factory=list)
+    city: str = "Bengaluru"
+    budget: Optional[int] = Field(default=500, ge=1)
+
+
+class EvalTokenOut(BaseModel):
+    token: str
 
 
 class RestaurantOut(BaseModel):

@@ -1,3 +1,4 @@
+import uuid
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
@@ -11,6 +12,8 @@ from app.db import get_db
 from app.models import User
 from app.schemas import (
     CITY_CENTERS,
+    EvalTokenIn,
+    EvalTokenOut,
     ProfileUpdate,
     TokenOut,
     UserLogin,
@@ -19,6 +22,7 @@ from app.schemas import (
 )
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+eval_router = APIRouter(prefix="/api/eval", tags=["eval"])
 
 
 @router.post("/signup", response_model=TokenOut, status_code=status.HTTP_201_CREATED)
@@ -77,3 +81,27 @@ def update_profile(
     db.commit()
     db.refresh(current_user)
     return UserProfileOut.model_validate(current_user)
+
+
+@eval_router.post("/token", response_model=EvalTokenOut, status_code=status.HTTP_201_CREATED)
+def create_eval_token(payload: EvalTokenIn, db: Session = Depends(get_db)):
+    """Create a fresh isolated user from the evaluation profile and return a bearer token."""
+    city = payload.city.strip() or "Bengaluru"
+    lat, lng = CITY_CENTERS.get(city, (12.9716, 77.5946))
+    uid = uuid.uuid4().hex[:10]
+    user = User(
+        email=f"eval_{uid}@eval.twiggy.local",
+        password_hash=hash_password(f"eval-{uid}"),
+        name=f"Eval User {uid}",
+        city=city,
+        address_line=f"{city} City Centre",
+        lat=lat,
+        lng=lng,
+        diet=payload.diet,
+        allergens=[a.strip().lower() for a in payload.allergens if a.strip()],
+        default_budget=payload.budget,
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return EvalTokenOut(token=create_access_token(user.id))

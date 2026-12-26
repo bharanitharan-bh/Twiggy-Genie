@@ -20,6 +20,10 @@ CONFIRM_WORDS = re.compile(
     r"^\s*(yes|yep|yeah|yup|confirm|confirmed|ok|okay|sure|go ahead|place it|place order|order it|do it|haan|ha|hanji|kar do|kardo|theek hai|thik hai|bilkul)\b",
     re.I,
 )
+MODIFY_OR_NEGATE_WORDS = re.compile(
+    r"\b(but|actually|instead|swap|change|remove|add|replace|wait|cancel|stop|don'?t|do\s+not|not|no|nope|nahi|mat|ruko|badal|hata)\b",
+    re.I,
+)
 
 BUDGET_PATTERNS = [
     re.compile(r"(?:under|below|within|max|budget(?:\s+of)?|less\s+than|upto|up\s+to)\s*₹?\s*(\d{2,5})", re.I),
@@ -46,14 +50,19 @@ def extract_chat_allergens(text: str) -> List[str]:
     found: List[str] = []
     low = text.lower()
     for alias, canon in ALLERGEN_ALIASES.items():
-        if re.search(rf"(?:no|without|avoid|allergic\s+to|bina)\s+{re.escape(alias)}s?\b", low):
+        if re.search(rf"(?:no|without|avoid|allergic\s+to|allergy\s+to|bina)\s+(?:[a-z\s,]+?\s+(?:or|and)\s+)?{re.escape(alias)}s?\b", low):
             if canon not in found:
                 found.append(canon)
     return found
 
 
 def is_confirmation_message(text: str) -> bool:
-    return bool(CONFIRM_WORDS.search(text.strip()))
+    cleaned = text.strip()
+    if not CONFIRM_WORDS.search(cleaned):
+        return False
+    if MODIFY_OR_NEGATE_WORDS.search(cleaned):
+        return False
+    return True
 
 
 def _build_gemini_tools() -> types.Tool:
@@ -251,6 +260,7 @@ def run_agent_turn(
     session_id: Optional[str] = None,
     user_token: Optional[str] = None,
     max_steps: int = 8,
+    event_callback=None,
 ) -> Dict[str, Any]:
     if not settings.GEMINI_API_KEY:
         raise RuntimeError("GEMINI_API_KEY is not configured in .env")
@@ -321,12 +331,16 @@ def run_agent_turn(
         for fc in fn_calls:
             t_name = fc.name
             t_args = dict(fc.args or {})
+            if event_callback:
+                event_callback({"type": "tool_call", "tool": t_name, "args": t_args})
             out, preview_called_this_turn, new_oid = _call_mcp_tool(
                 t_name, t_args, token, session, db, user, preview_called_this_turn
             )
             if new_oid:
                 placed_order_id = new_oid
             tool_trace.append({"tool": t_name, "args": t_args, "result": out})
+            if event_callback:
+                event_callback({"type": "tool_result", "tool": t_name, "result": out})
             fn_response_parts.append(
                 types.Part.from_function_response(
                     name=t_name,
@@ -362,17 +376,38 @@ async def stream_agent_turn(
     session_id: Optional[str] = None,
     user_token: Optional[str] = None,
 ) -> AsyncGenerator[str, None]:
-    """G1 SSE generator: emits tool_call, tool_result, token, and done events."""
-    result = await asyncio.to_thread(
-        run_agent_turn, db, user, message, session_id, user_token
-    )
+    """G1 SSE generator: emits tool_call and tool_result live as tools execute, then tokens and done."""
+    loop = asyncio.get_running_loop()
+    queue: asyncio.Queue = asyncio.Queue()
+
+    def _push(ev: dict):
+        loop.call_soon_threadsafe(queue.put_nowait, ev)
+
+    async def _runner():
+        try:
+            res = await asyncio.to_thread(
+                run_agent_turn, db, user, message, session_id, user_token, 8, _push
+            )
+            loop.call_soon_threadsafe(queue.put_nowait, {"type": "_result", "result": res})
+        except Exception as exc:
+            loop.call_soon_threadsafe(queue.put_nowait, {"type": "_error", "error": str(exc)})
+
+    task = asyncio.create_task(_runner())
+    result = None
+    while True:
+        ev = await queue.get()
+        if ev["type"] == "_error":
+            yield f"data: {json.dumps({'type': 'error', 'error': ev['error']})}\n\n"
+            await task
+            return
+        if ev["type"] == "_result":
+            result = ev["result"]
+            break
+        yield f"data: {json.dumps(ev)}\n\n"
+
+    await task
     if result.get("placed_order_id"):
         asyncio.create_task(simulate_order_lifecycle(result["placed_order_id"]))
-
-    for step in result["tool_trace"]:
-        yield f"data: {json.dumps({'type': 'tool_call', 'tool': step['tool'], 'args': step['args']})}\n\n"
-        yield f"data: {json.dumps({'type': 'tool_result', 'tool': step['tool'], 'result': step['result']})}\n\n"
-        await asyncio.sleep(0.02)
 
     words = result["reply"].split(" ")
     for i, w in enumerate(words):

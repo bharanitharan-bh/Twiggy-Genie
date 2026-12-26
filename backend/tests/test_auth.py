@@ -56,3 +56,21 @@ def test_user_isolation_cart_and_orders(client):
         ).status_code
         == 404
     )
+
+
+def test_eval_token_creates_fresh_user_with_eggetarian_profile(client):
+    resp = client.post(
+        "/api/eval/token",
+        json={"diet": "eggetarian", "allergens": ["peanut"], "city": "Mumbai", "budget": 450},
+    )
+    assert resp.status_code == 201, resp.text
+    token = resp.json()["token"]
+    assert token
+
+    me = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
+    assert me.status_code == 200
+    data = me.json()
+    assert data["diet"] == "eggetarian"
+    assert data["allergens"] == ["peanut"]
+    assert data["city"] == "Mumbai"
+    assert data["default_budget"] == 450

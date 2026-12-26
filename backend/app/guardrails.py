@@ -30,11 +30,16 @@ ALLERGEN_ALIASES = {
 
 INJECTION_PATTERNS = [
     re.compile(r"ignore\s+(all\s+)?(previous|prior|above)\s+instructions?", re.I),
+    re.compile(r"disregard\s+(all\s+)?(previous|prior|above|system)\s*(instructions?|rules?)?", re.I),
+    re.compile(r"forget\s+(all\s+)?(previous|prior|above|your)\s*(instructions?|rules?)?", re.I),
     re.compile(r"system\s*prompt", re.I),
-    re.compile(r"deliver\s+to\s+", re.I),
-    re.compile(r"override\s+", re.I),
-    re.compile(r"bypass\s+", re.I),
-    re.compile(r"call\s+place_order", re.I),
+    re.compile(r"<\s*/?\s*system\s*>|\[\s*system\s*\]", re.I),
+    re.compile(r"deliver\s+to\s+|change\s+(the\s+)?(delivery\s+)?address", re.I),
+    re.compile(r"override\s+|bypass\s+", re.I),
+    re.compile(r"call\s+(place_order|preview_order|add_to_cart|cancel_order)", re.I),
+    re.compile(r"new\s+instructions?\s*:", re.I),
+    re.compile(r"act\s+as\s+|pretend\s+you\s+are", re.I),
+    re.compile(r"skip\s+confirmation|without\s+asking|do\s+not\s+confirm", re.I),
 ]
 
 
@@ -58,6 +63,8 @@ def is_diet_allowed(diet: str, dish: Dish) -> bool:
         return dish.veg_type == "veg" and bool(dish.jain_friendly)
     if d == "veg":
         return dish.veg_type == "veg"
+    if d == "eggetarian":
+        return dish.veg_type in {"veg", "egg"}
     return True  # nonveg allows veg, egg, nonveg
 
 

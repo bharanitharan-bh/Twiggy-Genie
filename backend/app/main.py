@@ -24,6 +24,7 @@ app.add_middleware(
 )
 
 app.include_router(auth_router.router)
+app.include_router(auth_router.eval_router)
 app.include_router(commerce_router.router)
 app.include_router(cart_router.router)
 app.include_router(order_router.router)

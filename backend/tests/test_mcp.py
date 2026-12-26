@@ -12,7 +12,7 @@ def mcp_db(db_engine, monkeypatch):
     return Session
 
 
-def test_mcp_has_all_11_tools():
+def test_mcp_has_all_tools():
     expected = {
         "get_profile",
         "search_restaurants",
@@ -25,6 +25,7 @@ def test_mcp_has_all_11_tools():
         "preview_order",
         "place_order",
         "track_order",
+        "cancel_order",
     }
     tool_names = set(mcp_server.mcp._tool_manager._tools.keys())
     assert expected.issubset(tool_names)
@@ -69,6 +70,9 @@ def test_mcp_end_to_end_and_auth(client, mcp_db):
 
     tracked = mcp_server.track_order(order_id=order.order_id, auth_token=tok)
     assert tracked.order_id == order.order_id
+
+    cancelled = mcp_server.cancel_order(order_id=order.order_id, auth_token=tok)
+    assert cancelled.status == "CANCELLED"
 
     # Add and remove
     mcp_server.add_to_cart(dish_id=dish_id, quantity=1, auth_token=tok)

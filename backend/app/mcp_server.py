@@ -1,13 +1,19 @@
 import argparse
+import contextvars
 import os
 from typing import Annotated, Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 from mcp.server.fastmcp import FastMCP
+try:
+    from mcp.server.transport_security import TransportSecuritySettings
+except Exception:  # pragma: no cover
+    TransportSecuritySettings = None
 
 from app.auth import decode_token
 from app.commerce import (
     CommerceError,
     add_to_cart as svc_add_to_cart,
+    cancel_order as svc_cancel_order,
     get_menu as svc_get_menu,
     place_order as svc_place_order,
     preview_order as svc_preview_order,
@@ -20,6 +26,10 @@ from app.commerce import (
 )
 from app.db import SessionLocal
 from app.models import User
+
+_current_bearer_token: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "twiggy_current_bearer_token", default=""
+)
 
 
 # Typed Output Schemas
@@ -99,11 +109,17 @@ class OrderResult(BaseModel):
 
 
 def _resolve_user(db, auth_token: Optional[str]) -> User:
-    token = (auth_token or os.getenv("TWIGGY_AUTH_TOKEN", "")).strip()
+    token = (
+        auth_token
+        or _current_bearer_token.get("")
+        or os.getenv("TWIGGY_AUTH_TOKEN", "")
+    ).strip()
     if token.lower().startswith("bearer "):
         token = token[7:].strip()
     if not token:
-        raise ValueError("Authentication required: provide auth_token or set TWIGGY_AUTH_TOKEN.")
+        raise ValueError(
+            "Authentication required: send Authorization: Bearer <token>, pass auth_token, or set TWIGGY_AUTH_TOKEN."
+        )
     user_id = decode_token(token)
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
@@ -111,7 +127,14 @@ def _resolve_user(db, auth_token: Optional[str]) -> User:
     return user
 
 
-mcp = FastMCP("twiggy-genie")
+mcp = (
+    FastMCP(
+        "twiggy-genie",
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+    )
+    if TransportSecuritySettings is not None
+    else FastMCP("twiggy-genie")
+)
 
 
 @mcp.tool()
@@ -368,13 +391,59 @@ def track_order(
         db.close()
 
 
+@mcp.tool()
+def cancel_order(
+    order_id: str,
+    auth_token: Optional[str] = None,
+) -> OrderResult:
+    """Cancel an order belonging to the authenticated user (before OUT_FOR_DELIVERY)."""
+    db = SessionLocal()
+    try:
+        user = _resolve_user(db, auth_token)
+        res = svc_cancel_order(db, user, order_id)
+        return OrderResult(**res)
+    except CommerceError as e:
+        raise ValueError(e.message) from e
+    finally:
+        db.close()
+
+
+class _BearerAuthASGIMiddleware:
+    """Extract Authorization: Bearer <token> header for Streamable HTTP MCP requests."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            headers = dict(scope.get("headers") or [])
+            auth_val = headers.get(b"authorization", b"").decode("latin-1").strip()
+            token = auth_val[7:].strip() if auth_val.lower().startswith("bearer ") else ""
+            ctx_tok = _current_bearer_token.set(token)
+            try:
+                await self.app(scope, receive, send)
+            finally:
+                _current_bearer_token.reset(ctx_tok)
+        else:
+            await self.app(scope, receive, send)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--transport", default="stdio", choices=["stdio", "sse", "streamable-http"])
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8001)
     args = parser.parse_args()
-    if args.transport != "stdio":
+    if args.transport == "streamable-http":
+        import uvicorn
+
         mcp.settings.host = args.host
         mcp.settings.port = args.port
-    mcp.run(transport=args.transport)
+        http_app = _BearerAuthASGIMiddleware(mcp.streamable_http_app())
+        uvicorn.run(http_app, host=args.host, port=args.port)
+    elif args.transport != "stdio":
+        mcp.settings.host = args.host
+        mcp.settings.port = args.port
+        mcp.run(transport=args.transport)
+    else:
+        mcp.run(transport="stdio")

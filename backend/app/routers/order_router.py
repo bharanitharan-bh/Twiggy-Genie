@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.auth import decode_token, get_current_user
 from app.commerce import (
     CommerceError,
+    cancel_order,
     list_orders,
     place_order,
     preview_order,
@@ -75,6 +76,18 @@ def api_track_order(
 ):
     try:
         return track_order(db, current_user, order_id)
+    except CommerceError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message) from e
+
+
+@router.post("/{order_id}/cancel")
+def api_cancel_order(
+    order_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    try:
+        return cancel_order(db, current_user, order_id)
     except CommerceError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message) from e
 
